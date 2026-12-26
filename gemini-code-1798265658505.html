@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIRKAVORA Marketplace (prototipe gemini)</title>
+  <style>
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #0f172a;
+    }
+    button, input {
+      font-family: inherit;
+    }
+    .badge-proto {
+      font-size: 12px;
+      background: #fef3c7;
+      color: #92400e;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .card {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+      background: #fff;
+    }
+    .order-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 8px;
+      font-size: 13px;
+      background: #f8fafc;
+    }
+  </style>
+</head>
+<body>
+  <div id="sirkavora-app" style="max-width:980px;margin:24px auto;padding:16px;background:#ffffff;border-radius:14px;box-shadow:0 4px 20px rgba(15,23,42,.06);">
+    <header style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:12px;">
+      <div>
+        <h1 style="margin:0;font-size:20px;">SIRKAVORA Marketplace <span class="badge-proto">(prototipe gemini)</span></h1>
+        <small id="auth-status" style="color:#475569;">Belum login • Saldo: Rp 0</small>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-mode-buyer" type="button">Menu Pembeli</button>
+        <button id="btn-mode-seller" type="button">Menu Penjual</button>
+        <button id="btn-login" type="button">Login Simulasi</button>
+        <button id="btn-logout" type="button" style="display:none;">Logout</button>
+        <button id="btn-reset" type="button">Reset Simulasi</button>
+      </div>
+    </header>
+
+    <section style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#f8fafc;padding:10px;border-radius:10px;">
+      <label>Lokasi terkini (km dari pusat kota): <input id="buyer-lat" type="number" step="1" min="0" value="18" style="width:72px;"></label>
+      <button id="btn-gps" type="button">Gunakan Lokasi Terkini</button>
+      <span id="distance-alert" style="font-size:13px;font-weight:600;"></span>
+    </section>
+
+    <main id="view-buyer" style="margin-top:16px;"></main>
+    <main id="view-seller" style="margin-top:16px;display:none;"></main>
+
+    <section style="margin-top:20px;border-top:1px solid #e2e8f0;padding-top:14px;">
+      <h2 style="margin:0 0 8px;font-size:16px;">SafeChat Penjual–Pembeli</h2>
+      <div id="chat-log" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;min-height:80px;max-height:180px;overflow:auto;font-size:14px;"></div>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <input id="chat-input" type="text" placeholder="Tulis pesan (no HP disensor sebagian, kata kasar diblokir)..." style="flex:1;padding:8px;">
+        <button id="btn-send-chat" type="button">Kirim</button>
+      </div>
+    </section>
+  </div>
+
+  <script>
+  (() => {
+    const STORAGE_KEY = "sirkavora_proto_v3_keisya";
+    const SHIPPING_STEPS = [
+      "Menunggu pickup (Sistem SIRKAVORA)",
+      "Kurir ditugaskan (Jasa logistik)",
+      "Barang diambil (Kurir)",
+      "Tiba di gudang transit (Jasa logistik)",
+      "Dalam perjalanan (Jasa logistik)",
+      "Dalam pengantaran (Kurir)",
+      "Barang diterima (OTP + bukti pengiriman)"
+    ];
+    const BAD_WORDS = ["anjing", "babi", "bangsat", "tolol", "goblok", "kontol", "memek", "kampret"];
+
+    function createDefaultState() {
+      return {
+        isAuthenticated: false,
+        user: { name: "Tamu", buyerRating: 4.8, totalBuyerReviews: 24, hasStore: true },
+        balance: 0,
+        activeMode: "buyer",
+        buyerDistanceKm: 18,
+        selectedStoreId: null,
+        stores: [
+          { id: "s1", name: "Toko Sekam & Ampas Semarang", city: "Semarang", rating: 4.9, allowsCod: true, maxSafeKm: 35 },
+          { id: "s2", name: "CV Limbah Organik Basah", city: "Kendal", rating: 4.7, allowsCod: false, maxSafeKm: 20 }
+        ],
+        products: [
+          {
+            id: "p1", storeId: "s1", title: "Sekam Padi Kering Karungan", type: "dry",
+            pricePerKg: 2500, minWeightKg: 10, stockKg: 200,
+            photo: "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=600&q=60"
+          },
+          {
+            id: "p2", storeId: "s2", title: "Ampas Tahu Basah Segar", type: "wet",
+            pricePerKg: 1800, minWeightKg: 15, stockKg: 120,
+            photo: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=60"
+          }
+        ],
+        orders: [
+          {
+            id: "ORD-101", productId: "p1", storeId: "s1", buyerName: "Pembeli Semarang",
+            buyerRating: 4.9, otpCode: "4829", otpVerified: true, qtyKg: 15, payment: "COD",
+            stepIndex: 6,
+            courierProof: "https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=500&q=60",
+            deliveredAt: Date.now() - (2 * 60 * 60 * 1000),
+            refundStatus: null
+          }
+        ],
+        chats: []
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return createDefaultState();
+        const parsed = JSON.parse(raw);
+        const merged = { ...createDefaultState(), ...parsed };
+        if (!merged.isAuthenticated) merged.balance = 0;
+        return merged;
+      } catch {
+        return createDefaultState();
+      }
+    }
+
+    let state = loadState();
+    const el = (id) => document.getElementById(id);
+
+    function saveAndRender() {
+      if (!state.isAuthenticated) state.balance = 0;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      renderAll();
+    }
+
+    function maskPhoneNumbers(text) {
+      return text.replace(/(?:\+62|62|0)8[\d\s-]{7,13}/g, (match) => {
+        const digits = match.replace(/\D/g, "");
+        return digits.slice(0, 4) + "****" + digits.slice(-2);
+      });
+    }
+
+    function hasProfanity(text) {
+      const lower = text.toLowerCase();
+      return BAD_WORDS.some((w) => new RegExp(`\\b${w}\\b`, "i").test(lower));
+    }
+
+    function refundWindowMs(type) {
+      return type === "wet" ? 3 * 60 * 60 * 1000 : 5 * 60 * 60 * 1000;
+    }
+
+    function calcEtaHours(distKm) {
+      return Math.max(1, Math.ceil(distKm / 12));
+    }
+
+    function renderHeader() {
+      el("auth-status").textContent = state.isAuthenticated
+        ? `Login: ${state.user.name} • Rating Pembeli: ⭐ ${state.user.buyerRating} (${state.user.totalBuyerReviews}) • Saldo: Rp ${state.balance.toLocaleString("id-ID")}`
+        : "Belum login • Saldo: Rp 0 (wajib login untuk transaksi)";
+      el("btn-login").style.display = state.isAuthenticated ? "none" : "inline-block";
+      el("btn-logout").style.display = state.isAuthenticated ? "inline-block" : "none";
+      el("view-buyer").style.display = state.activeMode === "buyer" ? "block" : "none";
+      el("view-seller").style.display = state.activeMode === "seller" ? "block" : "none";
+    }
+
+    function renderBuyer() {
+      const storeFilter = state.selectedStoreId
+        ? state.stores.filter((s) => s.id === state.selectedStoreId)
+        : state.stores;
+      const products = state.products.filter((p) => storeFilter.some((s) => s.id === p.storeId));
+      const eta = calcEtaHours(state.buyerDistanceKm);
+
+      const storeChips = state.stores.map((s) =>
+        `<button type="button" onclick="window.__svSelectStore('${s.id}')">${s.name} (⭐${s.rating})</button>`
+      ).join(" ");
+
+      const cards = products.map((p) => {
+        const store = state.stores.find((s) => s.id === p.storeId);
+        const tooFar = p.type === "wet" && state.buyerDistanceKm > store.maxSafeKm;
+        return `
+          <div class="card" style="display:grid;grid-template-columns:140px 1fr;gap:12px;">
+            <img src="${p.photo}" alt="${p.title}" style="width:140px;height:110px;object-fit:cover;border-radius:8px;">
+            <div>
+              <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <strong>${p.title}</strong>
+                <span>${p.type === "wet" ? "Bahan Basah (Refund 3 jam)" : "Bahan Kering (Refund 5 jam)"}</span>
+              </div>
+              <div style="font-size:13px;color:#475569;margin:4px 0;">
+                Toko: <a href="#" onclick="event.preventDefault();window.__svSelectStore('${store.id}')">${store.name}</a> •
+                Minimal berat: <b>${p.minWeightKg} kg</b> • Rp ${p.pricePerKg.toLocaleString("id-ID")}/kg •
+                COD: <b>${store.allowsCod ? "Tersedia" : "Tidak tersedia"}</b> • ETA ~${eta} jam
+              </div>
+              ${tooFar ? `<div style="color:#b91c1c;font-size:12px;font-weight:600;">⚠️ Peringatan Jarak Jauh: bahan basah berisiko turun kualitas (${state.buyerDistanceKm} km > batas ${store.maxSafeKm} km).</div>` : ""}
+              <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <label>Berat (kg): <input id="qty-${p.id}" type="number" step="0.5" min="${p.minWeightKg}" value="${p.minWeightKg}" style="width:82px;"></label>
+                <button type="button" onclick="window.__svBuyNow('${p.id}','${store.allowsCod ? "COD" : "ESCROW"}')">Beli Sekarang</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      const ordersHtml = state.orders.map((o) => {
+        const p = state.products.find((x) => x.id === o.productId);
+        const remainingMs = (o.deliveredAt || Date.now()) + refundWindowMs(p.type) - Date.now();
+        const canRefund = o.stepIndex === 6 && o.otpVerified && !o.refundStatus && remainingMs > 0;
+        const remHours = Math.max(0, remainingMs / 3600000).toFixed(1);
+
+        return `
+          <div class="order-box">
+            <div><b>${o.id}</b> — ${p.title} (${o.qtyKg} kg, ${o.payment}) • Pembeli: ${o.buyerName} (⭐ ${o.buyerRating}) • OTP: <code>${o.otpCode}</code> ${o.otpVerified ? "✅" : "⏳"}</div>
+            <div>Status kurir: <b>${SHIPPING_STEPS[o.stepIndex]}</b></div>
+            ${o.courierProof ? `<div>Bukti kirim kurir: <a href="${o.courierProof}" target="_blank" rel="noopener">Lihat foto bukti</a></div>` : ""}
+            <div>Refund SLA: ${o.refundStatus ? `<b>${o.refundStatus}</b>` : (o.stepIndex === 6 ? `Sisa waktu ~${remHours} jam` : "Menunggu diterima")}</div>
+            ${canRefund ? `<button type="button" onclick="window.__svRefund('${o.id}')">Ajukan Refund</button>` : ""}
+          </div>
+        `;
+      }).join("");
+
+      el("view-buyer").innerHTML = `
+        <div style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span>Cek Toko:</span> ${storeChips}
+          ${state.selectedStoreId ? `<button type="button" onclick="window.__svSelectStore(null)">Semua Toko</button>` : ""}
+        </div>
+        ${cards}
+        <h3>Status Pengiriman & Refund</h3>
+        ${ordersHtml}
+      `;
+    }
+
+    function renderSeller() {
+      const storeRows = state.stores.map((s) => `
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div><b>${s.name}</b> (${s.city}) • Batas aman basah: ${s.maxSafeKm} km</div>
+          <label><input type="checkbox" ${s.allowsCod ? "checked" : ""} onchange="window.__svToggleCod('${s.id}',this.checked)"> Izinkan COD</label>
+        </div>
+      `).join("");
+
+      const orderControls = state.orders.map((o) => {
+        const needsOtp = o.stepIndex === 5 && !o.otpVerified;
+        return `
+          <div class="order-box">
+            <div><b>${o.id}</b> • Pembeli: <b>${o.buyerName}</b> (⭐ ${o.buyerRating}) • Step ${o.stepIndex + 1}/7: ${SHIPPING_STEPS[o.stepIndex]}</div>
+            <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              ${o.stepIndex < 5 ? `<button type="button" onclick="window.__svAdvanceStep('${o.id}')">Konfirmasi Step Berikutnya</button>` : ""}
+              ${needsOtp ? `
+                <input id="otp-${o.id}" type="text" placeholder="OTP (${o.otpCode})" style="width:92px;">
+                <button type="button" onclick="window.__svVerifyOtpAndComplete('${o.id}')">Verifikasi OTP & Selesai</button>
+              ` : ""}
+              <button type="button" onclick="window.__svAttachProof('${o.id}')">Unggah Bukti Kurir</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      el("view-seller").innerHTML = `
+        <h2>Menu Penjual (Pengaturan COD & Jarak)</h2>
+        ${storeRows}
+        <h3>Konfirmasi Status Jasa Pengirim, Rating Pembeli & Bukti Kurir</h3>
+        ${orderControls}
+      `;
+    }
+
+    function renderChat() {
+      el("chat-log").innerHTML = state.chats.map((c) => `<div><b>${c.sender}:</b> ${c.text}</div>`).join("") || "<em>Belum ada pesan.</em>";
+    }
+
+    function renderAll() {
+      const hasWetFar = state.products.some((p) => {
+        const s = state.stores.find((st) => st.id === p.storeId);
+        return p.type === "wet" && state.buyerDistanceKm > s.maxSafeKm;
+      });
+      el("distance-alert").textContent = hasWetFar
+        ? "⚠️ Ada produk bahan basah melebihi batas jarak aman kualitas."
+        : "✅ Jarak aman untuk pengiriman.";
+      el("buyer-lat").value = state.buyerDistanceKm;
+      renderHeader();
+      renderBuyer();
+      renderSeller();
+      renderChat();
+    }
+
+    window.__svSelectStore = (id) => { state.selectedStoreId = id; saveAndRender(); };
+    window.__svToggleCod = (id, val) => {
+      const s = state.stores.find((x) => x.id === id);
+      if (s) s.allowsCod = val;
+      saveAndRender();
+    };
+    window.__svBuyNow = (productId, payment) => {
+      if (!state.isAuthenticated) {
+        alert("Silakan login/daftar terlebih dahulu. Saldo tamu tetap Rp 0.");
+        return;
+      }
+      const p = state.products.find((x) => x.id === productId);
+      const qty = Number(el(`qty-${productId}`).value || 0);
+      if (qty < p.minWeightKg) {
+        alert(`Minimal berat pembelian ${p.minWeightKg} kg.`);
+        return;
+      }
+      state.orders.unshift({
+        id: "ORD-" + Math.floor(200 + Math.random() * 799),
+        productId, storeId: p.storeId, buyerName: state.user.name,
+        buyerRating: state.user.buyerRating,
+        otpCode: String(Math.floor(1000 + Math.random() * 9000)),
+        otpVerified: false, qtyKg: qty, payment,
+        stepIndex: 0, courierProof: null, deliveredAt: null, refundStatus: null
+      });
+      saveAndRender();
+    };
+    window.__svAdvanceStep = (orderId) => {
+      const o = state.orders.find((x) => x.id === orderId);
+      if (!o || o.stepIndex >= 5) return;
+      o.stepIndex += 1;
+      saveAndRender();
+    };
+    window.__svVerifyOtpAndComplete = (orderId) => {
+      const o = state.orders.find((x) => x.id === orderId);
+      if (!o) return;
+      const input = (el(`otp-${orderId}`)?.value || "").trim();
+      if (input !== o.otpCode) {
+        alert(`OTP tidak cocok. Kode simulasi: ${o.otpCode}`);
+        return;
+      }
+      o.otpVerified = true;
+      o.stepIndex = 6;
+      o.deliveredAt = Date.now();
+      if (!o.courierProof) {
+        o.courierProof = "https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=500&q=60";
+      }
+      saveAndRender();
+    };
+    window.__svAttachProof = (orderId) => {
+      const o = state.orders.find((x) => x.id === orderId);
+      if (!o) return;
+      o.courierProof = "https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=500&q=60";
+      saveAndRender();
+    };
+    window.__svRefund = (orderId) => {
+      const o = state.orders.find((x) => x.id === orderId);
+      const p = state.products.find((x) => x.id === o.productId);
+      const limit = refundWindowMs(p.type);
+      if (o.stepIndex === 6 && o.otpVerified && o.deliveredAt && (Date.now() - o.deliveredAt) <= limit) {
+        o.refundStatus = "Disetujui (dalam batas waktu refund)";
+      } else {
+        o.refundStatus = "Ditolak (melewati batas waktu refund)";
+      }
+      saveAndRender();
+    };
+
+    el("btn-mode-buyer").onclick = () => { state.activeMode = "buyer"; saveAndRender(); };
+    el("btn-mode-seller").onclick = () => { state.activeMode = "seller"; saveAndRender(); };
+    el("btn-login").onclick = () => {
+      state.isAuthenticated = true;
+      state.user.name = "Keisya (Simulasi)";
+      state.balance = 250000;
+      saveAndRender();
+    };
+    el("btn-logout").onclick = () => {
+      state.isAuthenticated = false;
+      state.balance = 0;
+      saveAndRender();
+    };
+    el("btn-reset").onclick = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      state = createDefaultState();
+      renderAll();
+    };
+    el("btn-gps").onclick = () => {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          () => { state.buyerDistanceKm = 12; saveAndRender(); },
+          () => { saveAndRender(); }
+        );
+      }
+    };
+    el("buyer-lat").onchange = (e) => {
+      state.buyerDistanceKm = Math.max(0, Number(e.target.value || 0));
+      saveAndRender();
+    };
+    el("btn-send-chat").onclick = () => {
+      const raw = el("chat-input").value.trim();
+      if (!raw) return;
+      if (hasProfanity(raw)) {
+        alert("Pesan diblokir: hindari kata kasar atau kurang berkenan.");
+        return;
+      }
+      state.chats.push({
+        sender: state.activeMode === "seller" ? "Penjual" : "Pembeli",
+        text: maskPhoneNumbers(raw)
+      });
+      el("chat-input").value = "";
+      saveAndRender();
+    };
+
+    renderAll();
+  })();
+  </script>
+</body>
+</html>
